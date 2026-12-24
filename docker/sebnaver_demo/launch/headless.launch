@@ -1,0 +1,83 @@
+<launch>
+  <!-- plan_manage/launch/multi_sim.launch without RViz. Same nodes and parameters; the arguments
+       choose the map, the start pose, the local map size and which nodes run. -->
+  <arg name="map_name" default="processed_map_1.pcd"/>
+  <arg name="init_x" default="3.05"/>
+  <arg name="init_y" default="0.5"/>
+  <arg name="init_z" default="2.8"/>
+  <arg name="init_yaw" default="0.0"/>
+  <arg name="local_map" default="10.0"/>   <!-- side of the local map [m], upstream 10.0 -->
+  <arg name="teleport" default="false"/>   <!-- true: a script publishes the odometry, no MPC -->
+  <arg name="planner" default="true"/>
+  <arg name="cloud_topic" default="/car_0_laser_simulator/car_0_local_pointcloud/map"/>
+  <arg name="ignore_z_min" default="-2.0"/>  <!-- height band of the mapping, upstream -2.0 and 0.5 -->
+  <arg name="ignore_z_max" default="0.5"/>
+  <arg name="max_phx" default="0.786"/>    <!-- attitude limits of the map [rad], upstream 0.786 and 1.571, paper 0.52 -->
+  <arg name="max_phy" default="1.571"/>
+  <arg name="past" default="7"/>           <!-- stop test of L-BFGS, planning.yaml 7 and 1e-6, config.hpp 3 and 1e-4 -->
+  <arg name="delta" default="1.0e-6"/>
+  <arg name="prefix" value="stdbuf -oL"/>
+  <arg name="odom_topic" value="/car_0/odometry"/>
+
+  <node pkg="laser_simulator" type="laser_sim_node" name="car_0_laser_simulator" output="screen">
+    <param name="car_id" value="0"/>
+    <param name="map_topic" value="/global_cloud"/>
+    <param name="odom_topic" value="$(arg odom_topic)"/>
+    <param name="laser_pcd_topic" value="car_0_local_pointcloud"/>
+    <param name="laser_range_topic" value="car_0_laser_range"/>
+    <param name="sensing_horizon" value="10.0"/>
+    <param name="sensing_rate" value="10"/>
+    <param name="pc_resolution" value="0.05"/>
+    <param name="vtc_laser_line_num" value="32"/>
+    <param name="vtc_laser_range_dgr" value="30.0"/>
+    <param name="hrz_limited" value="false"/>
+    <param name="hrz_laser_range_dgr" value="360.0"/>
+    <param name="hrz_laser_line_num" value="360"/>
+    <param name="use_resolution_filter" value="true"/>
+  </node>
+
+  <node pkg="kimatic_simulator" name="car_0_ugv_kimatic_simulator" type="kimatic_simulator_node" output="screen">
+    <param name="map_name" value="$(arg map_name)"/>
+    <param name="max_height" value="0.05"/>
+    <param name="init_x" value="$(arg init_x)"/>
+    <param name="init_y" value="$(arg init_y)"/>
+    <param name="init_z" value="$(arg init_z)"/>
+    <param name="init_yaw" value="$(arg init_yaw)"/>
+    <remap from="~command" to="/car_0/cmd"/>
+    <remap from="~odometry" to="$(arg odom_topic)" unless="$(arg teleport)"/>
+    <remap from="~marker" to="$(arg odom_topic)_marker"/>
+  </node>
+
+  <rosparam command="load" file="$(find mpc_controller)/params/controller.yaml"/>
+  <node pkg="mpc_controller" name="car_0_mpc_controller_node" type="mpc_controller_node" output="screen"
+        launch-prefix="$(arg prefix)" unless="$(arg teleport)">
+    <remap from="cmd" to="/car_0/cmd"/>
+    <remap from="odom" to="$(arg odom_topic)"/>
+    <remap from="traj" to="/planner/trajectory"/>
+    <remap from="dptraj" to="/planner/dptrajectory"/>
+  </node>
+
+  <rosparam command="load" file="$(find terrain_analyzer)/params/elevation_map_gpu.yaml"/>
+  <param name="/terrain_analyzer/elevation_map/length_pos_x" value="$(arg local_map)" type="double"/>
+  <param name="/terrain_analyzer/elevation_map/length_pos_y" value="$(arg local_map)" type="double"/>
+  <param name="/terrain_analyzer/sensor_processors/ignore_z_min" value="$(arg ignore_z_min)" type="double"/>
+  <param name="/terrain_analyzer/sensor_processors/ignore_z_max" value="$(arg ignore_z_max)" type="double"/>
+  <param name="/terrain_analyzer/gpu_added_params/max_phx" value="$(arg max_phx)" type="double"/>
+  <param name="/terrain_analyzer/gpu_added_params/max_phy" value="$(arg max_phy)" type="double"/>
+  <group if="$(arg planner)">
+    <node pkg="terrain_analyzer" name="car_0_terrain_analyzer" type="terrain_analyzer" output="screen">
+      <remap from="~odom" to="$(arg odom_topic)"/>
+      <remap from="~cloud" to="$(arg cloud_topic)"/>
+    </node>
+
+    <node pkg="plan_manage" type="plan_node" name="plan_node0" output="screen" launch-prefix="$(arg prefix)"
+          respawn="true">
+      <rosparam file="$(find plan_manage)/config/planning.yaml" command="load"/>
+      <param name="past" value="$(arg past)" type="int"/>
+      <param name="delta" value="$(arg delta)" type="double"/>
+      <remap from="~traj" to="/car_0/minco_traj"/>
+      <param name="odometry_topic" value="$(arg odom_topic)"/>
+      <param name="vehicle/car_id" value="0"/>
+    </node>
+  </group>
+</launch>
