@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>sebnaver_demo</name>
+  <version>0.0.1</version>
+  <description>Headless demo and benchmarks of SEB-Naver</description>
+  <maintainer email="noreply@example.com">OpenSourceRoboticsRepos</maintainer>
+  <license>MIT</license>
+  <buildtool_depend>catkin</buildtool_depend>
+  <depend>roscpp</depend>
+  <depend>rospy</depend>
+  <depend>terrain_analyzer</depend>
+  <depend>se2_grid_msgs</depend>
+  <depend>mpc_controller</depend>
+</package>

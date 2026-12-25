@@ -1,0 +1,108 @@
+diff --git a/src/planner/arc_planner/plan_manage/include/arcPlan/Trajopt_alm.hpp b/src/planner/arc_planner/plan_manage/include/arcPlan/Trajopt_alm.hpp
+index 17efe2e..7bc67f8 100644
+--- a/src/planner/arc_planner/plan_manage/include/arcPlan/Trajopt_alm.hpp
++++ b/src/planner/arc_planner/plan_manage/include/arcPlan/Trajopt_alm.hpp
+@@ -771,6 +771,12 @@ class TrajOpt{
+                                           6*Eigen::Vector2d(vel[0], vel[1])*cross*cross/(vel.squaredNorm()*vel.squaredNorm()*vel.squaredNorm()*vel.squaredNorm())
+                                             )* inv_cos_xi * inv_cos_vphix; 
+                             gradViolaCa = curs * 2 * Eigen::Vector2d(-vel[1], vel[0]) * cross / (vel.squaredNorm()*vel.squaredNorm()*vel.squaredNorm())* inv_cos_xi * inv_cos_vphix;
++                            // cur contains the slope factor, so its square is needed here
++                            gradViolaCv *= inv_cos_xi * inv_cos_vphix;
++                            gradViolaCa *= inv_cos_xi * inv_cos_vphix;
++                            Eigen::Vector3d gradViolaCse2 = curs * 2.0 * cur * cross / pow(vel.norm(), 3)
++                                    * (grad_inv_cos_xi * inv_cos_vphix + inv_cos_xi * grad_inv_cos_vphix);
++                            grad_se2 += addAlmGradPro(swc, tmu, vioCur, gradViolaCse2);
+                             gradVel += addAlmGradPro(swc, tmu, vioCur, gradViolaCv);
+                             gradAcc += addAlmGradPro(swc, tmu, vioCur, gradViolaCa);
+                         }
+@@ -810,7 +816,8 @@ class TrajOpt{
+                             gradViolaVds = 2 * vx * vel.norm() * inv_cos_vphix;
+                             gradVel += v_weight * addAlmGradPro(swc, tmu, vioVel, gradViolaVv);
+                             gradDs += v_weight * addAlmGradPro(swc, tmu, vioVel, gradViolaVds);
+-
++                            gradVioSe2 = 2.0 * vx * ds * vel.norm() * grad_inv_cos_vphix;
++                            grad_se2 += v_weight * addAlmGradPro(swc, tmu, vioVel, gradVioSe2);
+                         }
+                         else{
+                             cost += -0.5 * tmu * tmu / rho;
+@@ -835,7 +842,9 @@ class TrajOpt{
+                             gradAcc += addAlmGradPro(swc, tmu, vioLonAcc, gradViolaLonAa);
+                             gradDs += addAlmGradPro(swc, tmu, vioLonAcc, gradViolaLonAds);
+                             gradDds += addAlmGradPro(swc, tmu, vioLonAcc, gradViolaLonAdds);
+-
++                            Eigen::Vector3d gradViolaLonAse2 = 2.0 * ax_body * (acc_local_dt.dot(vel_local_dt)
++                                    / vel_local_norm * grad_inv_cos_vphix + gravity * grad_sin_phix);
++                            grad_se2 += addAlmGradPro(swc, tmu, vioLonAcc, gradViolaLonAse2);
+                         }
+                         else{
+                             cost += -0.5 * tmu * tmu / rho;
+@@ -913,6 +922,9 @@ class TrajOpt{
+                             gradVel += addAlmGradPro(swc, tmu, vioLatAcc, gradViolaLonAv);
+                             gradAcc += addAlmGradPro(swc, tmu, vioLatAcc, gradViolaLonAa);
+                             gradDs += addAlmGradPro(swc, tmu, vioLatAcc, gradViolaLonAds);
++                            Eigen::Vector3d gradViolaLatAse2 = 2.0 * ay_body * (vel.dot(acc_cross) / vel.norm()
++                                    * ds * ds * grad_inv_cos_vphiy + gravity * grad_sin_phiy);
++                            grad_se2 += addAlmGradPro(swc, tmu, vioLatAcc, gradViolaLatAse2);
+                         }
+                         else{
+                             cost += -0.5 * tmu * tmu / rho;
+diff --git a/src/uneven_mapping/se2_grid/se2_grid_core/include/se2_grid_core/SE2Grid.hpp b/src/uneven_mapping/se2_grid/se2_grid_core/include/se2_grid_core/SE2Grid.hpp
+index 73a8536..baec690 100755
+--- a/src/uneven_mapping/se2_grid/se2_grid_core/include/se2_grid_core/SE2Grid.hpp
++++ b/src/uneven_mapping/se2_grid/se2_grid_core/include/se2_grid_core/SE2Grid.hpp
+@@ -369,7 +369,7 @@ namespace se2_grid
+ 
+       for (int i = 0; i < positionShifted.size(); i++)
+       {
+-        double epsilon = 10.0 * std::numeric_limits<double>::epsilon();
++        double epsilon = 1e-6;
+         if (std::fabs(pos(i)) > 1.0)
+           epsilon *= std::fabs(pos(i));
+ 
+@@ -516,12 +516,17 @@ namespace se2_grid
+               temp(2) += resolution_yaw * k;
+               boundPos(temp);
+               pos2Index(temp, temp_idx);
++              // the last yaw cell ends after 2 pi: its neighbour is the first one
++              if (point_idx(2) == size_yaw - 1)
++                temp_idx(2) = k == 0 ? size_yaw - 1 : 0;
+               values[i][j][k] = this->at(layer, temp_idx);
+             }
+ 
+         const Eigen::Vector2d positionRed = (pos - point).head(2) * resolution_pos_inv;
+         const Eigen::Vector2d positionRedFlip = Eigen::Vector2d::Ones() - positionRed;
+-        const double diff_yaw = atan2(sin(pos(2)-point(2)), cos(pos(2)-point(2))) * resolution_yaw_inv;
++        const double yaw_step_inv = point_idx(2) == size_yaw - 1 ?
++                                    1.0 / (PI_M2 - (size_yaw - 1) * resolution_yaw) : resolution_yaw_inv;
++        const double diff_yaw = atan2(sin(pos(2)-point(2)), cos(pos(2)-point(2))) * yaw_step_inv;
+ 
+         float v00 = values[0][0][0] * positionRedFlip.x() + values[1][0][0] * positionRed.x();
+         float v01 = values[0][0][1] * positionRedFlip.x() + values[1][0][1] * positionRed.x();
+@@ -596,12 +601,17 @@ namespace se2_grid
+               temp(2) += resolution_yaw * k;
+               boundPos(temp);
+               pos2Index(temp, temp_idx);
++              // the last yaw cell ends after 2 pi: its neighbour is the first one
++              if (point_idx(2) == size_yaw - 1)
++                temp_idx(2) = k == 0 ? size_yaw - 1 : 0;
+               values[i][j][k] = this->at(layer, temp_idx);
+             }
+ 
+         const Eigen::Vector2d positionRed = (pos - point).head(2) * resolution_pos_inv;
+         const Eigen::Vector2d positionRedFlip = Eigen::Vector2d::Ones() - positionRed;
+-        const float diff_yaw = atan2(sin(pos(2)-point(2)), cos(pos(2)-point(2))) * resolution_yaw_inv;
++        const double yaw_step_inv = point_idx(2) == size_yaw - 1 ?
++                                    1.0 / (PI_M2 - (size_yaw - 1) * resolution_yaw) : resolution_yaw_inv;
++        const float diff_yaw = atan2(sin(pos(2)-point(2)), cos(pos(2)-point(2))) * yaw_step_inv;
+ 
+         float v00 = values[0][0][0] * positionRedFlip.x() + values[1][0][0] * positionRed.x();
+         float v01 = values[0][0][1] * positionRedFlip.x() + values[1][0][1] * positionRed.x();
+@@ -612,7 +622,7 @@ namespace se2_grid
+ 
+         value = v0 * (1.0 - diff_yaw) + v1 * diff_yaw;
+ 
+-        grad(2) = (v1 - v0) * resolution_yaw_inv;
++        grad(2) = (v1 - v0) * yaw_step_inv;
+         grad(1) = ((v10 - v00) * (1.0 - diff_yaw) + (v11 - v01) * diff_yaw) * resolution_pos_inv;
+         grad(0) = (1.0 - diff_yaw) * positionRedFlip.y() * (values[1][0][0] - values[0][0][0]);
+         grad(0) += (1.0 - diff_yaw) * positionRed.y() * (values[1][1][0] - values[0][1][0]);
